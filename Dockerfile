@@ -6,7 +6,7 @@
 # Both base images are pinned by digest as well as by tag, so one commit
 # always builds on the same compiler and runtime layer. To refresh after a
 # deliberate bump, resolve the new multi-arch index digest with:
-#   docker buildx imagetools inspect golang:1.26.10
+#   docker buildx imagetools inspect golang:1.26.12
 #   docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
 #
 # The build stage runs on the build host and cross-compiles with Go's own
@@ -14,7 +14,7 @@
 #
 # Reproducible binaries: -trimpath drops host paths, -buildvcs=false keeps git
 # state out of the binary. The version is stamped with -ldflags -X.
-FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/golang:1.26.10@sha256:3745f1aa11822297b79113f5e84ce2bffeb039734571c39855809cfe9e5d7be6 AS build
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
 WORKDIR /src
 # Modules come only through the proxy and are checked against go.sum and the
 # checksum database; the module environment is fixed here so no build
