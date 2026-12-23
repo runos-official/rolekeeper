@@ -13,6 +13,14 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 MSGCHECK = os.path.join(HERE, "msgcheck.py")
 
+# Git sets GIT_DIR and more for each program that a hook starts. With them the git calls below would work on the
+# repository of the caller, so drop every variable that git itself calls local to one repository.
+GIT_LOCAL = subprocess.run(["git", "rev-parse", "--local-env-vars"], env={"PATH": os.environ["PATH"]}, check=True, capture_output=True, text=True).stdout.split()
+if "GIT_DIR" not in GIT_LOCAL:
+    sys.exit("git does not name its local variables")
+for name in GIT_LOCAL:
+    os.environ.pop(name, None)
+
 
 def git(repo, *args):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
