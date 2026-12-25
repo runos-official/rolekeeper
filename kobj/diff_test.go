@@ -176,14 +176,96 @@ func denyPolicy() kobj.Object {
 	}}
 }
 
-func TestDiffOfAPolicySpecCountsOnlyTheFieldsRunosSets(t *testing.T) {
-	want := denyPolicy()
-	live := denyPolicy()
-	// The API server adds defaults to a spec.
-	live.Spec["matchPolicy"] = "Equivalent"
-	live.Spec["validations"].([]any)[0].(map[string]any)["messageExpression"] = "m"
-	if d := kobj.Diff(want, live); len(d) != 0 {
-		t.Fatalf("a server default is drift: %v", d)
+func matchingPolicy() kobj.Object {
+	o := denyPolicy()
+	o.Spec["matchConstraints"] = map[string]any{"resourceRules": []any{map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*/*"}}}}
+	return o
+}
+
+func matchingBinding() kobj.Object {
+	return kobj.Object{Kind: kobj.KindVAPBinding, Name: "p", Labels: managedLabels("pv-1"), Spec: map[string]any{
+		"policyName": "p", "validationActions": []any{"Deny"},
+	}}
+}
+
+// child returns the map at the key of a spec, and makes it when it is not there.
+func child(spec map[string]any, key string) map[string]any {
+	if _, ok := spec[key]; !ok {
+		spec[key] = map[string]any{}
+	}
+	return spec[key].(map[string]any)
+}
+
+// The API server fills in these fields when it stores a policy or a binding.
+// They are the same in Kubernetes 1.30 to 1.36.
+func serverDefaults(o kobj.Object) kobj.Object {
+	key := "matchConstraints"
+	if o.Kind == kobj.KindVAPBinding {
+		key = "matchResources"
+	}
+	m := child(o.Spec, key)
+	m["matchPolicy"], m["namespaceSelector"], m["objectSelector"] = "Equivalent", map[string]any{}, map[string]any{}
+	rules, _ := m["resourceRules"].([]any)
+	for _, r := range rules {
+		r.(map[string]any)["scope"] = "*"
+	}
+	return o
+}
+
+func TestDiffOfAPolicySpecDoesNotCountAServerDefault(t *testing.T) {
+	for name, pair := range map[string][2]kobj.Object{
+		"policy":                         {matchingPolicy(), serverDefaults(matchingPolicy())},
+		"binding":                        {matchingBinding(), serverDefaults(matchingBinding())},
+		"binding without matchResources": {matchingBinding(), matchingBinding()},
+	} {
+		if d := kobj.Diff(pair[0], pair[1]); len(d) != 0 {
+			t.Errorf("%s: a server default is drift: %v", name, d)
+		}
+	}
+}
+
+// RunOS owns the whole spec. A field that it does not set can narrow the
+// policy until it matches nothing, so such a field is drift.
+func TestDiffOfAPolicySpecSeesAFieldThatRunosDoesNotSet(t *testing.T) {
+	everything := []any{map[string]any{"apiGroups": []any{"*"}, "apiVersions": []any{"*"}, "resources": []any{"*/*"}, "operations": []any{"*"}, "scope": "*"}}
+	nothing := map[string]any{"matchLabels": map[string]any{"nothing": "matches"}}
+	policy := func(f func(spec, match map[string]any)) kobj.Object {
+		o := serverDefaults(matchingPolicy())
+		f(o.Spec, o.Spec["matchConstraints"].(map[string]any))
+		return o
+	}
+	binding := func(f func(spec, match map[string]any)) kobj.Object {
+		o := serverDefaults(matchingBinding())
+		f(o.Spec, o.Spec["matchResources"].(map[string]any))
+		return o
+	}
+	for name, live := range map[string]kobj.Object{
+		"policy, excluded resources": policy(func(_, m map[string]any) { m["excludeResourceRules"] = everything }),
+		"policy, namespace selector": policy(func(_, m map[string]any) { m["namespaceSelector"] = nothing }),
+		"policy, object selector":    policy(func(_, m map[string]any) { m["objectSelector"] = nothing }),
+		"policy, exact match":        policy(func(_, m map[string]any) { m["matchPolicy"] = "Exact" }),
+		"policy, scope":              policy(func(_, m map[string]any) { m["resourceRules"].([]any)[0].(map[string]any)["scope"] = "Cluster" }),
+		"policy, resource names": policy(func(_, m map[string]any) {
+			m["resourceRules"].([]any)[0].(map[string]any)["resourceNames"] = []any{"x"}
+		}),
+		"policy, match condition": policy(func(s, _ map[string]any) {
+			s["matchConditions"] = []any{map[string]any{"name": "n", "expression": "false"}}
+		}),
+		"policy, message expression":  policy(func(s, _ map[string]any) { s["validations"].([]any)[0].(map[string]any)["messageExpression"] = "m" }),
+		"policy, a field of tomorrow": policy(func(s, _ map[string]any) { s["mode"] = "off" }),
+		"binding, namespace selector": binding(func(_, m map[string]any) { m["namespaceSelector"] = nothing }),
+		"binding, excluded resources": binding(func(_, m map[string]any) { m["excludeResourceRules"] = everything }),
+		"binding, resource rules":     binding(func(_, m map[string]any) { m["resourceRules"] = everything }),
+		"binding, params":             binding(func(s, _ map[string]any) { s["paramRef"] = map[string]any{"name": "other"} }),
+		"binding, not a map":          binding(func(s, _ map[string]any) { s["matchResources"] = "none" }),
+	} {
+		want := matchingPolicy()
+		if live.Kind == kobj.KindVAPBinding {
+			want = matchingBinding()
+		}
+		if d := kobj.Diff(want, live); !slices.Equal(d, []string{"spec"}) {
+			t.Errorf("%s: diff %v", name, d)
+		}
 	}
 }
 
