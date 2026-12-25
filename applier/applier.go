@@ -412,12 +412,19 @@ func (a *Applier) pass(ctx context.Context) (Result, *Status, bool, error) {
 	// status says only the deny list changed.
 	a.applied, a.hasApplied = bundle.Floor{Version: b.Version, Digest: v.Digest, Retired: b.Retire}, true
 	a.retired, a.retiredPoll = b.Retire, a.Now()
+	if b.Retire {
+		a.info.LastApplied = nil
+	}
 	if err := a.Floor.Store(ctx, a.applied); err != nil {
 		st, err := fail(b.Version, v.Digest, fmt.Errorf("applier: floor not durable: %w", err))
 		st.Retired = b.Retire
 		return Result{Version: b.Version, Report: rep}, st, true, err
 	}
 	a.info.NeedsFresh, a.info.FreshNonce = false, ""
+	if !b.Retire && !denyOnly {
+		a.info.LastApplied = &AppliedBundle{Version: b.Version, Digest: v.Digest, EnvelopeSHA256: a.info.SeenEnvelopeSHA256,
+			Namespaces: normNamespaces(b.Namespaces), AppliedAt: a.Now().UTC()}
+	}
 	a.lastDeny = a.lastDeny[:0]
 	for _, o := range b.Objects {
 		if compile.IsKeptDenyObject(o.Kind, o.Name) || (o.Kind == kobj.KindConfigMap && o.Name == compile.DenyPolicyName && o.Namespace == compile.DenyNamespace) {
@@ -431,12 +438,14 @@ func (a *Applier) pass(ctx context.Context) (Result, *Status, bool, error) {
 // sameNamespaces reports whether the bundle's managed namespaces are the
 // cluster's labelled ones (both compared sorted and without duplicates).
 func sameNamespaces(bundleNS, labelled []string) bool {
-	norm := func(in []string) []string {
-		out := slices.Clone(in)
-		slices.Sort(out)
-		return slices.Compact(out)
-	}
-	return slices.Equal(norm(bundleNS), norm(labelled))
+	return slices.Equal(normNamespaces(bundleNS), normNamespaces(labelled))
+}
+
+// normNamespaces is in sorted and without duplicates, and never nil.
+func normNamespaces(in []string) []string {
+	out := append([]string{}, in...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // laggingPass applies the deny list of a bundle that lags and
@@ -558,6 +567,7 @@ func (a *Applier) failSafe(ctx context.Context, passErr error) (bool, Result, er
 		}
 	}
 	a.retired, a.retiredPoll = true, now
+	a.info.LastApplied = nil
 	st := Status{Version: a.applied.Version, Digest: a.applied.Digest, Applied: true, Retired: true, FailSafe: true,
 		Events: counts(rep), AppliedAt: now, Error: "roid refused this applier (or served only stale bundles) since " + a.refusedSince.UTC().Format(time.RFC3339)}
 	a.report(ctx, st) // roid refuses it too; the attempt is the record
@@ -726,11 +736,12 @@ func (a *Applier) report(ctx context.Context, st Status) {
 }
 
 // relayInfoSame compares the relay fields that make a status worth a write
-// of its own: the namespaces, the lagging and fresh flags and the
-// last verified envelope. The age and the sequence are not among them.
+// of its own: the namespaces, the lagging and fresh flags, the
+// last verified envelope and the last applied bundle. The age and the sequence are not among them.
 func relayInfoSame(x, y RelayInfo) bool {
 	return x.NeedsFresh == y.NeedsFresh && x.FreshNonce == y.FreshNonce && x.Lagging == y.Lagging &&
-		x.VerifyError == y.VerifyError && x.SeenEnvelopeSHA256 == y.SeenEnvelopeSHA256 && slices.Equal(x.Namespaces, y.Namespaces)
+		x.VerifyError == y.VerifyError && x.SeenEnvelopeSHA256 == y.SeenEnvelopeSHA256 && slices.Equal(x.Namespaces, y.Namespaces) &&
+		x.LastApplied.same(y.LastApplied)
 }
 
 // newEvents reports whether a status carries an event worth a report of

@@ -35,6 +35,17 @@ The release pipeline checks that `VERSION` has a section here (`## vX.Y.Z`).
   as before. Re-apply `deploy/relay.yaml` to take the narrower role. A test
   in `deploy` pins the rule.
 
+### Added
+- **The status names what the last applied pass covered.** `status.json` has a
+  new entry `last_applied` with the version, the digest, the envelope hash, the
+  namespaces and the time of the last full bundle that this process applied.
+  Before, a status after a failed fetch or a failed pass held the new namespaces
+  and the new envelope hash beside the result of the older pass, so a reader
+  could not tell which bundle was applied. A pass that fails, lags or changes
+  only the deny list leaves the entry as it was. It is missing until the first
+  applied pass of the process, after it retired, and when the status has no room
+  for it. The other fields do not change.
+
 ## v0.2.0
 
 This repository is now the source of rolekeeper. Before this release it was a

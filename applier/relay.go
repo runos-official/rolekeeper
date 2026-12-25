@@ -58,6 +58,30 @@ type RelayInfo struct {
 	VerifyError        string
 	SeenEnvelopeSHA256 string
 	LastIssuedAt       time.Time
+	// LastApplied is nil until this process applied a full bundle, and again
+	// after it retired.
+	LastApplied *AppliedBundle
+}
+
+// AppliedBundle is what the last applied full pass of this process covered. A
+// pass that failed, lagged or changed only the deny list leaves it as it was,
+// so a reader can compare it with the current proposal (Namespaces) and with
+// the last envelope seen without a second source.
+type AppliedBundle struct {
+	Version        uint64    `json:"version"`
+	Digest         string    `json:"digest"`
+	EnvelopeSHA256 string    `json:"envelope_sha256"`
+	Namespaces     []string  `json:"namespaces"`
+	AppliedAt      time.Time `json:"applied_at"`
+}
+
+// same compares two of them without the time: a pass that repeats the same
+// bundle is no news.
+func (b *AppliedBundle) same(o *AppliedBundle) bool {
+	if b == nil || o == nil {
+		return b == o
+	}
+	return b.Version == o.Version && b.Digest == o.Digest && b.EnvelopeSHA256 == o.EnvelopeSHA256 && slices.Equal(b.Namespaces, o.Namespaces)
 }
 
 // RelayRoid is a Roid that lives in the cluster. The applier runs the relay
@@ -99,7 +123,10 @@ type RelayStatus struct {
 	SeenEnvelopeSHA256 string     `json:"seen_envelope_sha256"`
 	LastIssuedAt       *time.Time `json:"last_issued_at,omitempty"`
 	BundleAgeS         int64      `json:"bundle_age_s"`
-	Status             Status     `json:"status"`
+	// LastApplied is missing before the first applied pass of the process, after
+	// it retired, and in a status that has no room for it.
+	LastApplied *AppliedBundle `json:"last_applied,omitempty"`
+	Status      Status         `json:"status"`
 }
 
 // ErrNoBundle means the bundle ConfigMap is not complete: it is missing, or
@@ -274,7 +301,7 @@ func (c *ConfigMapRoid) Report(ctx context.Context, s Status) error {
 	rs := RelayStatus{Format: 1, Account: c.Account, Cluster: c.Cluster, ApplierVersion: c.Version, TrustSHA256: c.TrustSHA256,
 		StartedAt: c.Started.UTC(), Seq: c.seq, WrittenAt: now.UTC(), NeedsFresh: i.NeedsFresh,
 		Namespaces: slices.Clone(i.Namespaces), Lagging: i.Lagging, VerifyError: i.VerifyError,
-		SeenEnvelopeSHA256: i.SeenEnvelopeSHA256, Status: s}
+		SeenEnvelopeSHA256: i.SeenEnvelopeSHA256, LastApplied: i.LastApplied, Status: s}
 	if rs.Namespaces == nil {
 		rs.Namespaces = []string{}
 	}
@@ -287,6 +314,12 @@ func (c *ConfigMapRoid) Report(ctx context.Context, s Status) error {
 		rs.BundleAgeS = max(int64(now.Sub(i.LastIssuedAt).Seconds()), 0)
 	}
 	raw, err := json.Marshal(rs)
+	if err == nil && len(raw) > statusLimit && rs.LastApplied != nil {
+		// Its namespaces can double the size. The proposal goes first: roid
+		// answers it.
+		rs.LastApplied = nil
+		raw, err = json.Marshal(rs)
+	}
 	if err == nil && len(raw) > statusLimit {
 		// Keep the file under the limit conductor reads: the error text and
 		// the namespaces are the only things that can grow.
