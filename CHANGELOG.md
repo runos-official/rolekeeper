@@ -6,6 +6,15 @@ All notable changes to rolekeeper are documented here. The format follows
 
 The release pipeline checks that `VERSION` has a section here (`## vX.Y.Z`).
 
+## Unreleased
+
+### Security
+- **A repair of the deny policy covers its whole spec.** The applier compares
+  every field of the deny policy and its binding with what RunOS sets, and
+  puts back a field that someone else added or changed. The values that the
+  API server fills in itself are known and are no drift; they are the same in
+  Kubernetes 1.30 to 1.36.
+
 ## v0.2.1
 
 ### Security

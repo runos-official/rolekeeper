@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -307,9 +308,10 @@ func Diff(desired, live Object) []string {
 			d = append(d, "subjects")
 		}
 	case KindVAP, KindVAPBinding:
-		// The API server adds defaults to a spec, so only the fields RunOS
-		// sets count.
-		if !subset(roundTrip(desired.Spec), roundTrip(live.Spec)) {
+		// RunOS owns the whole spec: a field that it does not set can make
+		// the policy match nothing. Only a default of the API server is not
+		// drift.
+		if !reflect.DeepEqual(withServerDefaults(desired), withServerDefaults(live)) {
 			d = append(d, "spec")
 		}
 	case KindConfigMap:
@@ -329,33 +331,43 @@ func roundTrip(m map[string]any) any {
 	return v
 }
 
-// subset reports whether every field of want is in have with the same value.
-func subset(want, have any) bool {
-	switch w := want.(type) {
-	case map[string]any:
-		h, ok := have.(map[string]any)
-		if !ok {
-			return false
-		}
-		for k, v := range w {
-			if !subset(v, h[k]) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		h, ok := have.([]any)
-		if !ok || len(h) != len(w) {
-			return false
-		}
-		for i := range w {
-			if !subset(w[i], h[i]) {
-				return false
-			}
-		}
-		return true
+// withServerDefaults returns the spec of a ValidatingAdmissionPolicy or its
+// binding with the values that the API server fills in when they are not set.
+// They are the same in Kubernetes 1.30 to 1.36 (SetDefaults_MatchResources and
+// SetDefaults_Rule; RunOS always sets the failure policy itself). A default
+// that a later version adds reads as drift: the applier then reports and
+// repairs in every pass, and the deny list stays on. Add it here.
+func withServerDefaults(o Object) any {
+	spec, ok := roundTrip(o.Spec).(map[string]any)
+	if !ok {
+		spec = map[string]any{}
 	}
-	return want == have
+	set := func(m map[string]any, k string, v any) {
+		if _, ok := m[k]; !ok {
+			m[k] = v
+		}
+	}
+	key := "matchResources"
+	if o.Kind == KindVAP {
+		key = "matchConstraints"
+	}
+	set(spec, key, map[string]any{})
+	match, ok := spec[key].(map[string]any)
+	if !ok {
+		return spec
+	}
+	set(match, "matchPolicy", "Equivalent")
+	set(match, "namespaceSelector", map[string]any{})
+	set(match, "objectSelector", map[string]any{})
+	for _, list := range []string{"resourceRules", "excludeResourceRules"} {
+		rules, _ := match[list].([]any)
+		for _, r := range rules {
+			if rule, ok := r.(map[string]any); ok {
+				set(rule, "scope", "*")
+			}
+		}
+	}
+	return spec
 }
 
 // Clone deep-copies an object.
