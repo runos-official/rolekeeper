@@ -6,14 +6,30 @@ All notable changes to rolekeeper are documented here. The format follows
 
 The release pipeline checks that `VERSION` has a section here (`## vX.Y.Z`).
 
-## Unreleased
+## v0.2.2
 
 ### Security
-- **A repair of the deny policy covers its whole spec.** The applier compares
-  every field of the deny policy and its binding with what RunOS sets, and
-  puts back a field that someone else added or changed. The values that the
-  API server fills in itself are known and are no drift; they are the same in
-  Kubernetes 1.30 to 1.36.
+- **The build uses Go 1.26.12 instead of Go 1.26.10.** It carries the fixes for
+  GO-2026-6859, GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052 in the standard library.
+- **go-jose is v4.1.6 instead of v4.1.5.** It carries the fix for GO-2026-6810.
+  A program that uses this module gets at least this version of go-jose.
+
+### Changed
+- **The applier compares the whole spec of the deny policy and its binding.** The
+  values that the API server fills in itself are known and are no difference;
+  they are the same in Kubernetes 1.30 to 1.36.
+
+### Added
+- **The status names what the last applied pass covered.** `status.json` has a
+  new entry `last_applied` with the version, the digest, the envelope hash, the
+  namespaces and the time of the last full bundle that this process applied.
+  Before, a status after a failed fetch or a failed pass held the new namespaces
+  and the new envelope hash beside the result of the older pass, so a reader
+  could not tell which bundle was applied. A pass that fails, lags or changes
+  only the deny list leaves the entry as it was. It is missing until the first
+  applied pass of the process, after it retired, and when the status has no room
+  for it. The other fields do not change.
 
 ## v0.2.1
 
@@ -43,17 +59,6 @@ The release pipeline checks that `VERSION` has a section here (`## vX.Y.Z`).
   cannot limit list to a name. The in-place repair of the deny policy works
   as before. Re-apply `deploy/relay.yaml` to take the narrower role. A test
   in `deploy` pins the rule.
-
-### Added
-- **The status names what the last applied pass covered.** `status.json` has a
-  new entry `last_applied` with the version, the digest, the envelope hash, the
-  namespaces and the time of the last full bundle that this process applied.
-  Before, a status after a failed fetch or a failed pass held the new namespaces
-  and the new envelope hash beside the result of the older pass, so a reader
-  could not tell which bundle was applied. A pass that fails, lags or changes
-  only the deny list leaves the entry as it was. It is missing until the first
-  applied pass of the process, after it retired, and when the status has no room
-  for it. The other fields do not change.
 
 ## v0.2.0
 
