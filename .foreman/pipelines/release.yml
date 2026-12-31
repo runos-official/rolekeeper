@@ -131,15 +131,13 @@ steps:
       fm_fact run_id "$run_id"
       fm_fact workflow_run_url "${url:-unavailable}"
       rc=0
-      gh run watch "$run_id" --exit-status >/dev/null 2>&1 || rc=$?
+      RUN_RESULT_LIMIT_SECONDS=3300 bash scripts/release-run-result.sh "$run_id" || rc=$?
       conclusion="$(gh run view "$run_id" --json conclusion -q '.conclusion // "none"' 2>/dev/null || true)"
       fm_fact conclusion "${conclusion:-unavailable}"
       if [ "$rc" -ne 0 ]; then
-        echo "release workflow $run_id failed (gh run view $run_id --log-failed)"
         fm_summary "release workflow $run_id for ${{ version }} did not succeed"
         exit 1
       fi
-      echo "release workflow succeeded"
       fm_summary "release workflow $run_id for ${{ version }} succeeded"
     expect: [run_id, workflow_run_url, conclusion]
     observe: workflow_run_url is the run that the public sees in GitHub Actions. conclusion must be success.
