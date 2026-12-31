@@ -78,8 +78,10 @@ code_gates() {
 
 if [[ -z "$TAG" ]]; then
   code_gates
-  printf 'Code gates passed on %s. No release was checked.\n' "$(git rev-parse --short=12 HEAD)"
-  fm_summary "the code gates passed on $(git rev-parse --short=12 HEAD); no release was checked"
+  CHECKED="$(git rev-parse --short=12 HEAD)"
+  [[ -z "$(git status --porcelain)" ]] || CHECKED="$CHECKED with local changes"
+  printf 'Code gates passed on %s. No release was checked.\n' "$CHECKED"
+  fm_summary "the code gates passed on $CHECKED; no release was checked"
   exit 0
 fi
 
