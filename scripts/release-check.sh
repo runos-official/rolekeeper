@@ -5,6 +5,8 @@
 #
 #   scripts/release-check.sh v1.2.3-rc.1    a release candidate
 #   scripts/release-check.sh v1.2.3         the final release
+#   scripts/release-check.sh ""             the code gates only, on the current
+#                                           checkout. It checks no release.
 #
 # Settings (environment):
 #   RELEASE_BRANCH         the branch that is released (default: dev)
@@ -40,14 +42,46 @@ TAG="${1:-}"
 
 step() { printf '==> %s\n' "$1"; }
 ok()   { printf ' ok %s\n' "$1"; }
-die()  { printf 'FAIL %s\n' "$1" >&2; fm_summary "release gates failed for ${TAG:-no tag}: $1"; exit 1; }
+die()  { printf 'FAIL %s\n' "$1" >&2; fm_summary "release gates failed for ${TAG:-the checked-out code}: $1"; exit 1; }
 
-[[ -n "$TAG" ]] || die "usage: scripts/release-check.sh vX.Y.Z[-rc.N]"
-[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die "tag must look like v1.2.3 or v1.2.3-rc.1 (got '$TAG')"
+[[ $# -ge 1 ]] || die "usage: scripts/release-check.sh vX.Y.Z[-rc.N], or an empty version for the code gates only"
+[[ -z "$TAG" || "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die "tag must look like v1.2.3 or v1.2.3-rc.1 (got '$TAG')"
 BASE="${TAG#v}"
 BASE="${BASE%%-*}"
 
 cd "$HERE/.."
+
+# The checks of the code itself. They read the checked-out tree and no release.
+code_gates() {
+  step "Leak gates"
+  python3 scripts/leakcheck.py || die "leakcheck failed"
+  python3 scripts/unscannable_check.py || die "unscannable_check failed"
+  python3 scripts/denycheck.py || die "denycheck failed"
+
+  step "Build, vet, test"
+  [[ -z "$(gofmt -l .)" ]] || die "gofmt -l lists files: run gofmt"
+  ok "gofmt"
+  CGO_ENABLED=0 go build ./... || die "go build failed"
+  ok "go build"
+  go vet ./... || die "go vet failed"
+  ok "go vet"
+  test_output="$(mktemp)"
+  trap 'rm -f "$test_output"' EXIT
+  rc=0
+  CGO_ENABLED=1 go test -count=1 -race -cover ./... > "$test_output" 2>&1 || rc=$?
+  cat "$test_output"
+  [[ "$rc" -eq 0 ]] || die "go test failed"
+  ok "go test"
+  scripts/coverage-floors --from "$test_output" || die "a package is below its coverage floor"
+  ok "coverage floors"
+}
+
+if [[ -z "$TAG" ]]; then
+  code_gates
+  printf 'Code gates passed on %s. No release was checked.\n' "$(git rev-parse --short=12 HEAD)"
+  fm_summary "the code gates passed on $(git rev-parse --short=12 HEAD); no release was checked"
+  exit 0
+fi
 
 step "Preflight ($TAG)"
 for tool in git go gofmt python3; do
@@ -90,30 +124,11 @@ if [[ "$TAG" != *-* ]]; then
   ok "$PROD_RECORD is an ancestor of $BRANCH: $TAG can fast-forward it"
 fi
 
-step "Leak gates"
-python3 scripts/leakcheck.py || die "leakcheck failed"
-python3 scripts/unscannable_check.py || die "unscannable_check failed"
-python3 scripts/denycheck.py || die "denycheck failed"
 # Every commit since the last tag: the messages and file names go public with the tag.
 last_tag="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
 python3 scripts/msgcheck.py --range "${last_tag:+$last_tag..}HEAD" || die "msgcheck failed: a commit message or file name holds text that does not belong in a public repo"
 
-step "Build, vet, test"
-[[ -z "$(gofmt -l .)" ]] || die "gofmt -l lists files: run gofmt"
-ok "gofmt"
-CGO_ENABLED=0 go build ./... || die "go build failed"
-ok "go build"
-go vet ./... || die "go vet failed"
-ok "go vet"
-test_output="$(mktemp)"
-trap 'rm -f "$test_output"' EXIT
-rc=0
-CGO_ENABLED=1 go test -count=1 -race -cover ./... > "$test_output" 2>&1 || rc=$?
-cat "$test_output"
-[[ "$rc" -eq 0 ]] || die "go test failed"
-ok "go test"
-scripts/coverage-floors --from "$test_output" || die "a package is below its coverage floor"
-ok "coverage floors"
+code_gates
 
 printf 'All gates passed for %s. Nothing was tagged or pushed.\n' "$TAG"
 fm_summary "all release gates passed for $TAG at $(git rev-parse --short=12 HEAD); nothing was tagged or pushed"

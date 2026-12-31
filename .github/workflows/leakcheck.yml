@@ -57,6 +57,7 @@ jobs:
         run: |
           python3 scripts/leakcheck_test.py
           bash scripts/release-run-result-test.sh
+          bash scripts/release-code-gates-test.sh
           python3 scripts/denycheck_test.py
           python3 scripts/msgcheck_test.py
 
